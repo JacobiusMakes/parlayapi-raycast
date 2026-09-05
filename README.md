@@ -35,3 +35,7 @@ The free tier includes 1,000 credits per month, no card required: [parlay-api.co
 
 - Odds data is informational only. This extension does not place bets and is not affiliated with any sportsbook.
 - If sports betting is not legal where you live, use the data responsibly. If you or someone you know has a gambling problem, help is available (in the US, call or text 1-800-GAMBLER).
+
+---
+
+Part of the [ParlayAPI](https://parlay-api.com) ecosystem: a real-time sports odds API with a free tier of 1,000 credits per month, no card required. Explore all the tools at [github.com/JacobiusMakes](https://github.com/JacobiusMakes).
