@@ -3,6 +3,7 @@ import { useFetch } from "@raycast/utils";
 import { useMemo, useState } from "react";
 import {
   BASE_URL,
+  BestSide,
   CommandCenterGame,
   CommandCenterResponse,
   GameHit,
@@ -11,14 +12,14 @@ import {
   dedupeGames,
   formatAmerican,
   getApiKey,
-  normalizeTeam,
+  findEvent,
 } from "./api";
 
 export default function SearchOddsCommand() {
   const [searchText, setSearchText] = useState("");
   const query = searchText.trim();
 
-  const { isLoading, data } = useFetch<SearchResponse>(
+  const { isLoading, data, error } = useFetch<SearchResponse>(
     `${BASE_URL}/live/api/search?q=${encodeURIComponent(query)}&limit=25`,
     {
       execute: query.length >= 2,
@@ -26,14 +27,24 @@ export default function SearchOddsCommand() {
     },
   );
 
-  // Only render results while the query is one we actually search for.
-  // `keepPreviousData` is here to stop the list flashing empty between
-  // keystrokes, but it also retains the last response when `execute` goes
-  // false -- and once it is false no fetch will ever reconcile it, so
-  // clearing the search bar left the previous matchups on screen and still
-  // actionable. Gating on the same condition as `execute` keeps the
-  // anti-flicker behaviour while tying what is shown to what was asked.
-  const games = useMemo(() => (query.length >= 2 ? dedupeGames(data?.results ?? []) : []), [data, query]);
+  // Cached data can belong to an earlier query while a new request is pending
+  // or after it fails. Only matching responses may create matchup actions.
+  const results = query.length >= 2 && !error && data?.query === query ? data.results : undefined;
+  const games = useMemo(() => (Array.isArray(results) ? dedupeGames(results) : []), [results]);
+  let title = "Search sports odds";
+  let description = "Enter at least two characters of a team name.";
+  if (query.length >= 2) {
+    if (error) {
+      title = "Search unavailable";
+      description = "The request failed. Try the search again.";
+    } else if (Array.isArray(results)) {
+      title = "No matching games in this response";
+      description = "Try another team name.";
+    } else {
+      title = isLoading ? "Searching for games…" : "Search results unavailable";
+      description = isLoading ? "Matching games will appear here." : "Try the search again.";
+    }
+  }
 
   return (
     <List
@@ -42,18 +53,10 @@ export default function SearchOddsCommand() {
       onSearchTextChange={setSearchText}
       throttle
     >
-      <List.EmptyView
-        icon={Icon.MagnifyingGlass}
-        title={query.length >= 2 ? "No matchups found" : "Search live odds"}
-        description={
-          query.length >= 2
-            ? "Try another team name or league"
-            : "Type a team name to find upcoming games and the best available lines"
-        }
-      />
+      <List.EmptyView icon={Icon.MagnifyingGlass} title={title} description={description} />
       {games.map((game) => (
         <List.Item
-          key={`${game.sportKey}-${game.homeTeam}-${game.awayTeam}`}
+          key={game.key}
           icon={Icon.LineChart}
           title={`${game.awayTeam} @ ${game.homeTeam}`}
           subtitle={game.sportTitle}
@@ -77,25 +80,30 @@ function GameLines({ game }: { game: GameHit }) {
 
 /** Keyless view: best available moneyline per side from the public live command center. */
 function ConsensusBestLines({ game }: { game: GameHit }) {
-  const { isLoading, data } = useFetch<CommandCenterResponse>(
-    `${BASE_URL}/live/api/command_center?sport=${encodeURIComponent(game.sportKey)}&limit=100`,
+  const { isLoading, data, error } = useFetch<CommandCenterResponse>(
+    `${BASE_URL}/live/api/command_center?sport=${encodeURIComponent(game.sportKey)}&limit=50`,
   );
 
-  const match = useMemo(() => findGame(data?.games ?? [], game), [data, game]);
+  const match = useMemo(
+    () => (!error && Array.isArray(data?.games) ? findEvent(data.games, game) : undefined),
+    [data, error, game],
+  );
 
   const markdown = useMemo(() => {
-    if (!data) return "";
+    if (error || (data && !Array.isArray(data.games)))
+      return "The public preview could not be loaded. Return to Search Odds and try again.";
+    if (!data) return "Loading the public preview…";
     if (!match) {
       return [
         `# ${game.awayTeam} @ ${game.homeTeam}`,
         "",
-        "This matchup is not in the live consensus feed right now. The keyless feed tracks games close to start time.",
+        "This response has no unique match for the selected fixture. Check the teams and scheduled start.",
         "",
-        "Add a free ParlayAPI key in the extension preferences to pull the full pre-game odds board for any listed game (moneyline, spreads, and totals from every tracked book).",
+        "Add your own ParlayAPI key in the extension preferences to request available moneyline, spread and total odds. Coverage and account limits apply; see https://parlay-api.com/pricing.",
       ].join("\n");
     }
     return consensusMarkdown(match);
-  }, [data, match, game]);
+  }, [data, error, match, game]);
 
   return (
     <Detail
@@ -105,16 +113,10 @@ function ConsensusBestLines({ game }: { game: GameHit }) {
       metadata={
         match ? (
           <Detail.Metadata>
-            <Detail.Metadata.Label
-              title={`${match.home_team} (home)`}
-              text={`${formatAmerican(match.best_home.price)} at ${match.best_home.bookmaker}`}
-            />
-            <Detail.Metadata.Label
-              title={`${match.away_team} (away)`}
-              text={`${formatAmerican(match.best_away.price)} at ${match.best_away.bookmaker}`}
-            />
+            <Detail.Metadata.Label title={`${match.home_team} (home)`} text={sideSummary(match.best_home)} />
+            <Detail.Metadata.Label title={`${match.away_team} (away)`} text={sideSummary(match.best_away)} />
             <Detail.Metadata.Separator />
-            <Detail.Metadata.Label title="Books tracked" text={`${match.book_count}`} />
+            <Detail.Metadata.Label title="Books in this preview" text={`${match.book_count}`} />
             <Detail.Metadata.Label title="Best vs worst gap" text={`${match.max_gap_cents} cents`} />
           </Detail.Metadata>
         ) : undefined
@@ -130,24 +132,22 @@ function ConsensusBestLines({ game }: { game: GameHit }) {
           {match && (
             <Action.CopyToClipboard
               title="Copy Best Lines"
-              content={`${match.away_team} @ ${match.home_team}: home ${formatAmerican(match.best_home.price)} (${match.best_home.bookmaker}), away ${formatAmerican(match.best_away.price)} (${match.best_away.bookmaker})`}
+              content={`${match.away_team} @ ${match.home_team}: home ${sideSummary(match.best_home)}, away ${sideSummary(match.best_away)}`}
             />
           )}
-          <Action.OpenInBrowser title="Get a Free API Key" url={`${BASE_URL}/signup`} icon={Icon.Key} />
+          <Action.OpenInBrowser
+            title="Create a ParlayAPI Account"
+            url={`${BASE_URL}/signup?utm_source=raycast&utm_medium=extension&utm_campaign=raycast_team_search`}
+            icon={Icon.Key}
+          />
         </ActionPanel>
       }
     />
   );
 }
 
-function findGame(games: CommandCenterGame[], target: GameHit): CommandCenterGame | undefined {
-  const home = normalizeTeam(target.homeTeam);
-  const away = normalizeTeam(target.awayTeam);
-  return games.find((g) => {
-    const gh = normalizeTeam(g.home_team);
-    const ga = normalizeTeam(g.away_team);
-    return (gh.includes(home) || home.includes(gh)) && (ga.includes(away) || away.includes(ga));
-  });
+function sideSummary(side: BestSide | null): string {
+  return side ? `${formatAmerican(side.price)} at ${side.bookmaker}` : "Not available";
 }
 
 function consensusMarkdown(g: CommandCenterGame): string {
@@ -161,15 +161,21 @@ function consensusMarkdown(g: CommandCenterGame): string {
   lines.push("");
   lines.push("| Side | Price | Book |");
   lines.push("| --- | --- | --- |");
-  lines.push(`| ${g.home_team} | **${formatAmerican(g.best_home.price)}** | ${g.best_home.bookmaker} |`);
-  lines.push(`| ${g.away_team} | **${formatAmerican(g.best_away.price)}** | ${g.best_away.bookmaker} |`);
+  for (const [team, side] of [
+    [g.home_team, g.best_home],
+    [g.away_team, g.best_away],
+  ] as const) {
+    lines.push(
+      side ? `| ${team} | **${formatAmerican(side.price)}** | ${side.bookmaker} |` : `| ${team} | Not available | |`,
+    );
+  }
   lines.push("");
   lines.push("## Moneyline by book");
   lines.push("");
   lines.push(`| Book | ${g.home_team} | ${g.away_team} |`);
   lines.push("| --- | --- | --- |");
-  const homeByBook = new Map(g.best_home.alternatives.map((a) => [a.bookmaker, a.price]));
-  const awayByBook = new Map(g.best_away.alternatives.map((a) => [a.bookmaker, a.price]));
+  const homeByBook = new Map(g.best_home?.alternatives.map((a) => [a.bookmaker, a.price]));
+  const awayByBook = new Map(g.best_away?.alternatives.map((a) => [a.bookmaker, a.price]));
   const books = Array.from(new Set([...homeByBook.keys(), ...awayByBook.keys()]));
   for (const book of books) {
     const h = homeByBook.get(book);
@@ -179,39 +185,32 @@ function consensusMarkdown(g: CommandCenterGame): string {
     );
   }
   lines.push("");
-  lines.push("Live consensus feed, freshest quotes only. Stale and outlier quotes are filtered out.");
+  lines.push("Public preview quotes returned by ParlayAPI. Prices can change; coverage varies by event and bookmaker.");
   return lines.join("\n");
 }
 
 /** Keyed view: full pre-game odds board (h2h, spreads, totals) from /v1/sports/{sport}/odds. */
 function FullOddsBoard({ game, apiKey }: { game: GameHit; apiKey: string }) {
-  const { isLoading, data } = useFetch<OddsEvent[]>(
+  const { isLoading, data, error } = useFetch<OddsEvent[]>(
     `${BASE_URL}/v1/sports/${encodeURIComponent(game.sportKey)}/odds?markets=h2h,spreads,totals&oddsFormat=american&dateFormat=iso`,
     { headers: { "X-API-Key": apiKey } },
   );
 
-  const event = useMemo(() => {
-    if (!Array.isArray(data)) return undefined;
-    const home = normalizeTeam(game.homeTeam);
-    const away = normalizeTeam(game.awayTeam);
-    return data.find((e) => {
-      const eh = normalizeTeam(e.home_team ?? "");
-      const ea = normalizeTeam(e.away_team ?? "");
-      return (eh.includes(home) || home.includes(eh)) && (ea.includes(away) || away.includes(ea));
-    });
-  }, [data, game]);
+  const event = useMemo(() => (!error && Array.isArray(data) ? findEvent(data, game) : undefined), [data, error, game]);
 
   const markdown = useMemo(() => {
-    if (!data) return "";
+    if (error || (data && !Array.isArray(data)))
+      return "The account odds board could not be loaded. Check your access and connection before trying again.";
+    if (!data) return "Loading the account odds board…";
     if (!event) {
       return [
         `# ${game.awayTeam} @ ${game.homeTeam}`,
         "",
-        "No pre-game odds board found for this matchup right now. It may have already started or been settled.",
+        "This odds board has no unique match for the selected fixture. Check the teams and scheduled start.",
       ].join("\n");
     }
     return fullBoardMarkdown(event);
-  }, [data, event, game]);
+  }, [data, error, event, game]);
 
   return (
     <Detail
@@ -242,19 +241,27 @@ function fullBoardMarkdown(e: OddsEvent): string {
 
   for (const section of sections) {
     const rows: string[] = [];
-    let headerCols: string[] | undefined;
+    const headerCols = Array.from(
+      new Set(
+        (e.bookmakers ?? []).flatMap((book) =>
+          (book.markets ?? [])
+            .filter((market) => market.key === section.key)
+            .flatMap((market) => market.outcomes.map((outcome) => outcome.name)),
+        ),
+      ),
+    );
     for (const book of e.bookmakers ?? []) {
       const market = (book.markets ?? []).find((m) => m.key === section.key);
       if (!market || market.outcomes.length === 0) continue;
-      if (!headerCols) headerCols = market.outcomes.map((o) => o.name);
       const cells = headerCols.map((name) => {
-        const o = market.outcomes.find((x) => x.name === name) ?? market.outcomes[0];
+        const o = market.outcomes.find((x) => x.name === name);
+        if (!o) return "Not available";
         const point = o.point !== undefined ? `${o.point > 0 && section.key === "spreads" ? "+" : ""}${o.point} ` : "";
         return `${point}${formatAmerican(o.price)}`;
       });
       rows.push(`| ${book.title} | ${cells.join(" | ")} |`);
     }
-    if (rows.length > 0 && headerCols) {
+    if (rows.length > 0 && headerCols.length > 0) {
       lines.push("");
       lines.push(`## ${section.title}`);
       lines.push("");
