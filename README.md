@@ -1,5 +1,7 @@
 # Sports Odds for Raycast
 
+**ParlayAPI account:** Free 1,000 credits a month, no card. Starter is $5 a month for 20,000 credits ([all plans](https://parlay-api.com/pricing)).
+
 Search for a team on your Mac, choose a scheduled game and compare the moneyline quotes returned for each side. Use the public preview before deciding whether you need an account.
 
 ## Run it on your Mac
