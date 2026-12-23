@@ -45,4 +45,4 @@ This writes the command bundles to `dist`. The [source releases](https://github.
 ## Notes
 
 - Odds data is informational only. This extension does not place bets and is not affiliated with any sportsbook.
-- If sports betting is not legal where you live, use the data responsibly. If you or someone you know has a gambling problem, help is available (in the US, call or text 1-800-GAMBLER).
+- If sports betting is not legal where you live, use the data responsibly. If you or someone you know has a gambling problem, help is available (in the US, call or text 1-800-MY-RESET).
