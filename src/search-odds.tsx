@@ -13,6 +13,7 @@ import {
   formatAmerican,
   getApiKey,
   findEvent,
+  requestProblem,
 } from "./api";
 
 export default function SearchOddsCommand() {
@@ -39,7 +40,7 @@ export default function SearchOddsCommand() {
       description = "The request failed. Try the search again.";
     } else if (Array.isArray(results)) {
       title = "No matching games in this response";
-      description = "Try another team name.";
+      description = "Try another team name. A team with no upcoming game, for example after its season, is not listed.";
     } else {
       title = isLoading ? "Searching for games…" : "Search results unavailable";
       description = isLoading ? "Matching games will appear here." : "Try the search again.";
@@ -49,7 +50,7 @@ export default function SearchOddsCommand() {
   return (
     <List
       isLoading={isLoading}
-      searchBarPlaceholder="Search a team or matchup, e.g. Yankees"
+      searchBarPlaceholder="Search a team or matchup, e.g. Celtics"
       onSearchTextChange={setSearchText}
       throttle
     >
@@ -97,7 +98,7 @@ function ConsensusBestLines({ game }: { game: GameHit }) {
       return [
         `# ${game.awayTeam} @ ${game.homeTeam}`,
         "",
-        "This response has no unique match for the selected fixture. Check the teams and scheduled start.",
+        "The public preview has no unique match for this game. It holds at most 50 games of a sport, only those with recent moneyline prices.",
         "",
         "Add your own ParlayAPI key in the extension preferences to request available moneyline, spread and total odds. Coverage and account limits apply; see https://parlay-api.com/pricing.",
       ].join("\n");
@@ -193,20 +194,32 @@ function consensusMarkdown(g: CommandCenterGame): string {
 function FullOddsBoard({ game, apiKey }: { game: GameHit; apiKey: string }) {
   const { isLoading, data, error } = useFetch<OddsEvent[]>(
     `${BASE_URL}/v1/sports/${encodeURIComponent(game.sportKey)}/odds?markets=h2h,spreads,totals&oddsFormat=american&dateFormat=iso`,
-    { headers: { "X-API-Key": apiKey } },
+    {
+      headers: { "X-API-Key": apiKey },
+      parseResponse: async (response) => {
+        const body: unknown = await response.json().catch(() => undefined);
+        if (!response.ok) throw new Error(requestProblem(response.status, body));
+        return body as OddsEvent[];
+      },
+    },
   );
 
   const event = useMemo(() => (!error && Array.isArray(data) ? findEvent(data, game) : undefined), [data, error, game]);
 
   const markdown = useMemo(() => {
-    if (error || (data && !Array.isArray(data)))
-      return "The account odds board could not be loaded. Check your access and connection before trying again.";
+    if (error || (data && !Array.isArray(data))) {
+      return [
+        "The account odds board could not be loaded.",
+        "",
+        error?.message || "Check your connection and try again.",
+      ].join("\n");
+    }
     if (!data) return "Loading the account odds board…";
     if (!event) {
       return [
         `# ${game.awayTeam} @ ${game.homeTeam}`,
         "",
-        "This odds board has no unique match for the selected fixture. Check the teams and scheduled start.",
+        "This odds board has no unique match for this game. It lists games that have not started yet.",
       ].join("\n");
     }
     return fullBoardMarkdown(event);
@@ -220,6 +233,7 @@ function FullOddsBoard({ game, apiKey }: { game: GameHit; apiKey: string }) {
       actions={
         <ActionPanel>
           <Action.OpenInBrowser title="Open Documentation" url={`${BASE_URL}/docs`} />
+          {error && <Action.OpenInBrowser title="See Plans and Credits" url={`${BASE_URL}/pricing`} />}
           {event && <Action.CopyToClipboard title="Copy Event ID" content={event.id} />}
         </ActionPanel>
       }

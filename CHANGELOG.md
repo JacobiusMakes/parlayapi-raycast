@@ -1,5 +1,10 @@
 # Sports Odds changelog
 
+## Unreleased
+
+- Say in words when an account is out of credits, when a key is not accepted and which calculator field is wrong.
+- Explain an empty search and a missing game. Use an in-season team in the search placeholder.
+
 ## v0.2.0 — December 4, 2026
 
 - Match sport-specific team aliases and kickoff times. Separate same-city teams, repeat meetings and doubleheaders.

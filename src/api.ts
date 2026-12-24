@@ -17,6 +17,55 @@ export function formatAmerican(price: number): string {
   return price > 0 ? `+${price}` : `${price}`;
 }
 
+const FIELD_LABELS: Record<string, string> = {
+  bankroll: "Bankroll",
+  odds: "Odds",
+  win_prob: "Win Probability (a number between 0 and 1, such as 0.55)",
+  original_stake: "Original Stake",
+  original_odds: "Original Odds",
+  hedge_odds: "Hedge Odds",
+  true_prob: "True Probability (a number between 0 and 1, such as 0.55)",
+  sharp_over_odds: "Sharp Side A Odds",
+  sharp_under_odds: "Sharp Side B Odds",
+  stake: "Stake",
+  free_bet_usd: "Free Bet Amount",
+  bet_odds: "Free Bet Odds",
+};
+
+/** What the API says went wrong, in words the user can act on. */
+export function requestProblem(status: number, body: unknown): string {
+  type Problem = {
+    error?: string;
+    message?: string;
+    credits_reset_at?: string;
+    errors?: { path?: string; message?: string }[];
+  };
+  const top = (body && typeof body === "object" ? body : {}) as Problem & { detail?: unknown };
+  const detail: Problem =
+    top.detail && typeof top.detail === "object"
+      ? (top.detail as Problem)
+      : { ...top, message: typeof top.detail === "string" ? top.detail : top.message };
+  const code = detail.error ?? "";
+
+  if (["OUT_OF_USAGE_CREDITS", "CREDIT_LIMIT_REACHED", "INSUFFICIENT_CREDITS"].includes(code)) {
+    const reset = detail.credits_reset_at ? ` Credits reset on ${detail.credits_reset_at.slice(0, 10)} (UTC).` : "";
+    return `This account is out of ParlayAPI credits.${reset} Plans: ${BASE_URL}/pricing. Remove the key in the extension preferences to use the public preview.`;
+  }
+  if (status === 401) {
+    return "ParlayAPI did not accept this key. Check it in the extension preferences, or remove it to use the public preview.";
+  }
+  if (status === 429) return "Too many requests at once. Wait a moment and try again.";
+  if (Array.isArray(detail.errors) && detail.errors.length > 0) {
+    return detail.errors
+      .map((e) => {
+        const field = e.path?.split(".").pop() ?? "";
+        return `${FIELD_LABELS[field] ?? field}: ${e.message ?? "invalid value"}`;
+      })
+      .join(". ");
+  }
+  return detail.message ?? `ParlayAPI answered with status ${status}.`;
+}
+
 /** Exact spelling normalization, also used for the explicit alias lookup. */
 export function normalizeTeam(name: string): string {
   return name.toLowerCase().replace(/[^a-z0-9]/g, "");

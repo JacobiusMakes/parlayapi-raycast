@@ -1,6 +1,6 @@
 import { Action, ActionPanel, Detail, Form, Icon, List, showToast, Toast, useNavigation } from "@raycast/api";
 import { useState } from "react";
-import { BASE_URL } from "./api";
+import { BASE_URL, requestProblem } from "./api";
 
 interface CalcInfo {
   id: string;
@@ -75,11 +75,9 @@ async function runCalc(path: string, params: Record<string, string>): Promise<Re
   const qs = new URLSearchParams(params).toString();
   try {
     const res = await fetch(`${BASE_URL}${path}?${qs}`);
-    const body = (await res.json()) as Record<string, unknown>;
-    if (!res.ok) {
-      const detail = body?.detail as Record<string, unknown> | undefined;
-      const message =
-        (detail?.message as string) ?? (body?.message as string) ?? `Request failed with status ${res.status}`;
+    const body = (await res.json().catch(() => undefined)) as Record<string, unknown> | undefined;
+    if (!res.ok || !body) {
+      const message = requestProblem(res.status, body);
       await showToast({ style: Toast.Style.Failure, title: "Calculation failed", message });
       return undefined;
     }

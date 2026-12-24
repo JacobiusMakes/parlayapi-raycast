@@ -529,3 +529,37 @@ test("a failed preview or account request never offers stale prices or an event 
     assert.equal(findElements(detail.props.actions, "Action.CopyToClipboard").length, 0);
   }
 });
+
+test("refused requests are explained in words: credits, key, rate and calculator fields", () => {
+  const { requestProblem } = commandHarness().api;
+  const out = requestProblem(403, {
+    detail: { error: "OUT_OF_USAGE_CREDITS", message: "raw", credits_reset_at: "2027-01-01T00:00:00Z" },
+  });
+  assert.match(out, /out of ParlayAPI credits/);
+  assert.match(out, /reset on 2027-01-01 \(UTC\)/);
+  assert.match(out, /public preview/);
+  assert.match(requestProblem(401, { detail: { error: "INVALID_KEY" } }), /did not accept this key/);
+  assert.match(requestProblem(429, { detail: { error: "EXCEEDED_FREQ_LIMIT" } }), /Wait a moment/);
+  const invalid = requestProblem(422, {
+    error: "VALIDATION_ERROR",
+    message: "Request failed validation. 1 field invalid.",
+    errors: [{ path: "query.win_prob", message: "Input should be less than 1" }],
+  });
+  assert.equal(invalid, "Win Probability (a number between 0 and 1, such as 0.55): Input should be less than 1");
+  assert.equal(requestProblem(400, { detail: { error: "INVALID_ODDS", message: "Bad odds" } }), "Bad odds");
+  assert.equal(requestProblem(502, undefined), "ParlayAPI answered with status 502.");
+});
+
+test("the account board shows the reason for a refusal and keeps the key out of the address", async () => {
+  const h = commandHarness();
+  const target = h.api.dedupeGames([gameResult()])[0];
+  h.keyed(target);
+  const refusal = { detail: { error: "OUT_OF_USAGE_CREDITS", credits_reset_at: "2027-01-01T00:00:00Z" } };
+  let thrown;
+  await h.state.options
+    .parseResponse({ ok: false, status: 403, json: async () => refusal })
+    .catch((error) => (thrown = error));
+  assert.match(thrown.message, /out of ParlayAPI credits/);
+  h.state.error = thrown;
+  assert.ok(h.keyed(target).props.markdown.includes("out of ParlayAPI credits"));
+});
