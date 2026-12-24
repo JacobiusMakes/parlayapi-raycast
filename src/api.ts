@@ -138,7 +138,19 @@ export function dedupeGames(results: SearchResult[]): GameHit[] {
       });
     }
   }
-  return Array.from(byKey.values());
+  // Search can list one game twice, under its league and under the bare sport
+  // ("americanfootball"). Only the league row finds its lines, so keep that one.
+  const games = Array.from(byKey.values());
+  return games.filter(
+    (game) =>
+      !games.some(
+        (league) =>
+          league.sportKey.startsWith(`${game.sportKey}_`) &&
+          league.commenceTime?.getTime() === game.commenceTime?.getTime() &&
+          teamIdentity(game.homeTeam, league.sportKey) === teamIdentity(league.homeTeam, league.sportKey) &&
+          teamIdentity(game.awayTeam, league.sportKey) === teamIdentity(league.awayTeam, league.sportKey),
+      ),
+  );
 }
 
 function parseCommence(value?: string): Date | undefined {

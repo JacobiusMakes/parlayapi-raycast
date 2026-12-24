@@ -563,3 +563,17 @@ test("the account board shows the reason for a refusal and keeps the key out of 
   h.state.error = thrown;
   assert.ok(h.keyed(target).props.markdown.includes("out of ParlayAPI credits"));
 });
+
+test("a game listed under its league and under the bare sport appears once, as the league entry", () => {
+  const api = commandHarness().api;
+  const row = (sport, time = "2026-12-27T21:25:00Z") =>
+    gameResult("Kansas City Chiefs", "San Francisco 49ers", time, sport);
+  const games = api.dedupeGames([row("americanfootball"), row("americanfootball_nfl")]);
+  assert.deepEqual(
+    Array.from(games, (game) => game.sportKey),
+    ["americanfootball_nfl"],
+  );
+  // Another kickoff, or no league twin, leaves the entry in place.
+  assert.equal(api.dedupeGames([row("americanfootball", "2027-01-03T21:25:00Z"), row("americanfootball_nfl")]).length, 2);
+  assert.equal(api.dedupeGames([row("americanfootball")]).length, 1);
+});

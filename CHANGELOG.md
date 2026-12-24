@@ -3,6 +3,7 @@
 ## Unreleased
 
 - Say in words when an account is out of credits, when a key is not accepted and which calculator field is wrong.
+- List a game once when the search also returns it under the bare sport, where no lines could be found.
 - Explain an empty search and a missing game. Use an in-season team in the search placeholder.
 
 ## v0.2.0 — December 4, 2026
